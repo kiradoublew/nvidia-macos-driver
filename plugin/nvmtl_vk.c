@@ -2563,8 +2563,45 @@ static VkResult nvmtl_vk_alloc_image_mem(const VkMemoryRequirements *mr, VkDevic
     }
     return r;
 }
+/* WindowServer only: keep freed colour-image VRAM and hand it to the next image of the same size */
+#define IPARK_N 24
+#define IPARK_BYTES (256ull << 20)
+static pthread_mutex_t g_ipark_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { void *mem; size_t size; } g_ipark[IPARK_N];
+static unsigned g_ipark_n;
+static size_t g_ipark_bytes;
+static int ipark_put(void *mem, size_t size)
+{
+    if (strcmp(getprogname(), "WindowServer") || size > IPARK_BYTES / 4) return 0;
+    pthread_mutex_lock(&g_ipark_lock);
+    while (g_ipark_n == IPARK_N || g_ipark_bytes + size > IPARK_BYTES) {   /* drop the oldest */
+        pvkFreeMemory(g_dev, (VkDeviceMemory)g_ipark[0].mem, NULL);
+        g_ipark_bytes -= g_ipark[0].size; g_ipark_n--;
+        memmove(g_ipark, g_ipark + 1, g_ipark_n * sizeof g_ipark[0]);
+    }
+    g_ipark[g_ipark_n].mem = mem; g_ipark[g_ipark_n].size = size; g_ipark_n++; g_ipark_bytes += size;
+    pthread_mutex_unlock(&g_ipark_lock);
+    return 1;
+}
+static void *ipark_take(size_t size)
+{
+    void *mem = NULL;
+    pthread_mutex_lock(&g_ipark_lock);
+    for (unsigned k = g_ipark_n; k-- > 0;) {
+        if (g_ipark[k].size != size) continue;
+        mem = g_ipark[k].mem; g_ipark_bytes -= size; g_ipark_n--;
+        memmove(g_ipark + k, g_ipark + k + 1, (g_ipark_n - k) * sizeof g_ipark[0]);
+        break;
+    }
+    pthread_mutex_unlock(&g_ipark_lock);
+    return mem;
+}
 static VkResult nvmtl_alloc_opaque_image_mem(const VkMemoryRequirements *mr, void **out, uint32_t *sysmem, const char *what)
 {
+    if (!strcmp(what, "colour")) {
+        void *old = ipark_take(mr->size);
+        if (old) { *out = old; *sysmem = 0; nvmtl_vk_budget_charge(mr->size); return VK_SUCCESS; }
+    }
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkResult result = nvmtl_vk_alloc_image_mem(mr, &memory, sysmem, what);
     if (result == VK_SUCCESS) {
@@ -2803,7 +2840,7 @@ static int nvmtl_vk_image_create_typed_lifetime_body(uint32_t w, uint32_t h, uin
     VkMemoryRequirements mr; pvkGetImageMemoryRequirements(g_dev, out->img, &mr);
     if (image_pool_bind(out)) {
         VKCK(nvmtl_alloc_opaque_image_mem(&mr, &out->mem, &out->sysmem, "colour"), "vkAllocateMemory(image)");
-        out->alloc = mr.size;
+        out->alloc = mr.size; out->park = 1;
         VKCK(pvkBindImageMemory(g_dev, out->img, out->mem, 0), "vkBindImageMemory");
     }
     VkComponentMapping swz = nvmtl_a8_mapping(a8);
@@ -8755,7 +8792,7 @@ static void nvmtl_vk_image_destroy_now(nvk_image *i)
     nvmtl_dlss_views_drop((VkImage)i->img);   // DLSS's own views of this image go with it
     pvkDestroyImage(g_dev, (VkImage)i->img, NULL);
     if (i->pool) { if (i->sysmem) g_sys_bytes -= i->alloc; else g_vram_bytes -= i->alloc; image_pool_release(i); }
-    if (!i->placed && i->mem) { pvkFreeMemory(g_dev, (VkDeviceMemory)i->mem, NULL); g_alloc_bytes -= i->alloc; if (i->sysmem) { g_sys_bytes -= i->alloc; g_sys_align -= (i->alloc + 65535ull) & ~65535ull; } else { g_vram_bytes -= i->alloc; g_img_align -= (i->alloc + 65535ull) & ~65535ull; nvmtl_vk_budget_discharge(i->alloc); }    }
+    if (!i->placed && i->mem) { if (!(i->park && !i->sysmem && ipark_put(i->mem, i->alloc))) pvkFreeMemory(g_dev, (VkDeviceMemory)i->mem, NULL); g_alloc_bytes -= i->alloc; if (i->sysmem) { g_sys_bytes -= i->alloc; g_sys_align -= (i->alloc + 65535ull) & ~65535ull; } else { g_vram_bytes -= i->alloc; g_img_align -= (i->alloc + 65535ull) & ~65535ull; nvmtl_vk_budget_discharge(i->alloc); }    }
     memset(i, 0, sizeof *i);
 }
 
