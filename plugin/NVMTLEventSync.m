@@ -84,6 +84,7 @@ static void nvmtl_surface_register_writes(NVMTLCommandBuffer *cb) {
 // WindowServer's thread (NVIDIA completes flips on the display's flip event, never in the compositor). The marks go
 // through NVK's surface escape because WindowServer's sandbox denies sysctl writes. A mark the kernel does not take (an
 // older NVAccel, debug.nvaccel_surface_gpu_on=0) keeps WindowServer's own wait; that answer is re-read every second.
+#include <syslog.h>
 static _Atomic int nvmtl_ws_marks_on = -1;
 static _Atomic uint64_t nvmtl_ws_marks_checked;
 static BOOL nvmtl_ws_kernel_waits(void) {
@@ -117,7 +118,7 @@ static BOOL nvmtl_ws_surface_wait(void) {
 }
 // What one WindowServer command buffer holds: the surfaces it marked pending in the kernel, and the textures whose shared
 // VRAM its commit marked newest. early is fixed at commit (nvmtl_ws_surface_wait): the marks are released part by part.
-@interface NVMTLSurfaceHolds : NSObject { @public NSMutableSet *ids; NSSet *dirtied; BOOL early; } @end
+@interface NVMTLSurfaceHolds : NSObject { @public NSMutableSet *ids; NSSet *dirtied; BOOL early; uint64_t t0, tRun; } @end
 @implementation NVMTLSurfaceHolds @end
 // A texture whose part has landed while its surface is still held, published by the holder that releases it last.
 // dirtied: the commit marked its VRAM newest, so publication is bookkeeping only (nvmtlSurfaceOutDirtied:).
@@ -206,6 +207,7 @@ static void nvmtl_ws_mark_pending(NVMTLCommandBuffer *cb) {
     if (!ids) return;
     NVMTLSurfaceHolds *holds = [NVMTLSurfaceHolds new];
     holds->ids = ids; holds->early = nvmtl_ws_surface_wait();
+    holds->t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (holds->early) {
         // One kernel mark per surface plane per commit. A surface that several parts of this command buffer write, or
         // that several textures (views, planes' wrappers) share, was marked once for each of them, back to back with no
@@ -241,6 +243,13 @@ static NSArray *nvmtl_ws_part_landed(NVMTLCommandBuffer *cb, NSUInteger index, N
     NVMTLSubmissionPart *part = cb->_parts[index];
     NVMTLSurfaceHolds *holds = objc_getAssociatedObject(cb, nvmtl_ws_marks_key);
     NSMutableArray *publish = [NSMutableArray new];
+    if (holds) {   // lag trace: which half of a slow WindowServer frame took the time
+        const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), run = holds->tRun ? holds->tRun : now;
+        if (now - holds->t0 > 90000000ull)
+            syslog(LOG_ERR, "NullMoth: slow frame %llu ms: before run %llu, run %llu, event %d, part %lu/%lu",
+                   (now - holds->t0) / 1000000, (run - holds->t0) / 1000000, (now - run) / 1000000,
+                   part->waitEvent != nil, (unsigned long)index + 1, (unsigned long)cb->_parts.count);
+    }
     if (!holds || !holds->early) { for (NVMTLTexture *t in part->surfaces) [publish addObject:t]; return publish; }
     NSMutableArray *last = [NSMutableArray new];
     for (NVMTLTexture *t in part->surfaces) {
@@ -738,6 +747,8 @@ static void nvmtl_gsub_ahead_pass1(void) {
         if (!k || ((k + 1) & 0xFFF) == 0) nvlog("commit: %llu empty submission parts NOT submitted (no encoder, no resources) - each WAS a full submit + wait", k + 1);
     }
     if (part->commands.cb || ahead) {
+        NVMTLSurfaceHolds *trace = objc_getAssociatedObject(self, nvmtl_ws_marks_key);
+        if (trace) trace->tRun = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         [self nvmtlMarkScheduled];
         if (!_legacyKernelStart) _legacyKernelStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
         int result;
