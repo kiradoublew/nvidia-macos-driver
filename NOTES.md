@@ -62,3 +62,7 @@ cd ~/nm && git switch my && git fetch upstream --tags && git rebase --onto v3.5.
 ```
 
 Если git пишет CONFLICT, ничего не ставить, `git rebase --abort` вернёт как было.
+
+## кто тормозит выключение
+
+    sudo grep -h "did not exit" /var/log/com.apple.xpc.launchd/launchd.log* | tail -20
