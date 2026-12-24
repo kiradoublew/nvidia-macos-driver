@@ -1750,12 +1750,16 @@ static void nvmtl_surface_remark_later(NVMTLTexture *r, uint32_t seed) {
 - (BOOL)nvmtlSurfaceOutDirtied:(BOOL)dirtied {
     NVMTLTexture *r = _parent ? _parent : self;
     if (!r->_surf) return YES;
+    const uint64_t a0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);   // lag trace
     @synchronized (nvmtl_surface_sync(r)) {
+    const uint64_t a1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (![r nvmtlSurfaceCopyable]) { nvtrace("SURFOUT surf %u %ux%u NOT copyable", (unsigned)IOSurfaceGetID(r->_surf), r->_i.w, r->_i.h); return NO; }
     nvtrace("SURFOUT surf %u %ux%u vramOn %d t=%llu", (unsigned)IOSurfaceGetID(r->_surf), r->_i.w, r->_i.h, (int)r->_vramOn,
             (unsigned long long)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000));
     const int marked = !r->_vramOn ? -1 : dirtied ? nvmtl_vk_surface_dirty_try((uint32_t)IOSurfaceGetID(r->_surf), (uint32_t)r->_plane)
                                                    : nvmtl_vk_surface_dirty((uint32_t)IOSurfaceGetID(r->_surf), (uint32_t)r->_plane);
+    const uint64_t a2 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (a2 - a0 > 50000000ull) syslog(LOG_ERR, "NullMoth: slow mark: sync %llu, mark %llu, vram %d, dirtied %d", (a1 - a0) / 1000000, (a2 - a1) / 1000000, (int)r->_vramOn, (int)dirtied);
     if (r->_vramOn && (dirtied || !marked)) {
         uint32_t seed = IOSurfaceGetSeed(r->_surf);
         r->_surfSeed = seed; r->_surfSynced = YES;
@@ -1768,6 +1772,8 @@ static void nvmtl_surface_remark_later(NVMTLTexture *r, uint32_t seed) {
     uint32_t lockopt = nvmtl_noseed() ? kIOSurfaceLockReadOnly : 0;
     uint32_t lockSeed = 0;
     if (IOSurfaceLock(r->_surf, lockopt, &lockSeed) != kIOReturnSuccess) { nvlog("G13 surface-out: IOSurfaceLock FAILED"); return NO; }
+    const uint64_t a3 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (a3 - a2 > 50000000ull) syslog(LOG_ERR, "NullMoth: slow lock %llu ms: vram %d, dirtied %d, marked %d, %ux%u", (a3 - a2) / 1000000, (int)r->_vramOn, (int)dirtied, marked, r->_i.w, r->_i.h);
     void *base = IOSurfaceGetBaseAddressOfPlane(r->_surf, (uint32_t)r->_plane);
     size_t row = IOSurfaceGetBytesPerRowOfPlane(r->_surf, (uint32_t)r->_plane);
     int rc = -1;
@@ -1786,6 +1792,8 @@ static void nvmtl_surface_remark_later(NVMTLTexture *r, uint32_t seed) {
         nvmtl_ps_record(&g_ps, (uint32_t)IOSurfaceGetID(r->_surf), cookie, (uint32_t)r->_plane, lockSeed, seed, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
         os_unfair_lock_unlock(&g_ps_lock);
     }
+    const uint64_t a4 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (a4 - a3 > 50000000ull) syslog(LOG_ERR, "NullMoth: slow copy %llu ms: %ux%u", (a4 - a3) / 1000000, r->_i.w, r->_i.h);
     if (rc || unlocked != kIOReturnSuccess) { nvlog("G13 surface-out: readback FAILED (%ux%u)", r->_i.w, r->_i.h); return NO; }
     r->_surfSeed = seed; r->_surfSynced = YES;
     r->_surfGen = r->_vramOn ? r->_surfGen : nvmtl_vram_gen(r->_surf, r->_plane);
