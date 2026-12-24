@@ -803,6 +803,8 @@ static struct {
     const char *raise_sw, *lower_sw; int token;
 } g_live = { PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, 0, 0 };
 static struct { const char *raise_sw, *lower_sw; int is_game, pinned; } g_live_pre;   // taken BEFORE the creation-time knobs are set
+// Experiment: WindowServer's channel groups at HIGH interleave, so composites are scheduled ahead of busy apps.
+int nvmtl_vk_ws_priority(void) { return pnvk_reprio ? pnvk_reprio(2, 0) : -2; }
 static void nvmtl_live_evaluate(int active)
 {
     extern const char *nvmtl_process_exe_path(void);

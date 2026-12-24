@@ -84,6 +84,7 @@ static void nvmtl_surface_register_writes(NVMTLCommandBuffer *cb) {
 // WindowServer's thread (NVIDIA completes flips on the display's flip event, never in the compositor). The marks go
 // through NVK's surface escape because WindowServer's sandbox denies sysctl writes. A mark the kernel does not take (an
 // older NVAccel, debug.nvaccel_surface_gpu_on=0) keeps WindowServer's own wait; that answer is re-read every second.
+#include <syslog.h>
 static _Atomic int nvmtl_ws_marks_on = -1;
 static _Atomic uint64_t nvmtl_ws_marks_checked;
 static BOOL nvmtl_ws_kernel_waits(void) {
@@ -95,6 +96,9 @@ static BOOL nvmtl_ws_kernel_waits(void) {
         const int on = nvmtl_vk_surface_gpu_mark(0, 0) == 0;   // surface 0: a probe the kernel answers and ignores
         if (on != atomic_exchange(&nvmtl_ws_marks_on, on))
             nvlog("WindowServer frame completion: %s", on ? "the swap waits in NVAccel (no composite wait here)" : "waiting for each composite here");
+        extern int nvmtl_vk_ws_priority(void);   // once a second: covers channel groups made later
+        static int last = -99; const int n = nvmtl_vk_ws_priority();
+        if (n != last) { syslog(LOG_ERR, "NullMoth: WS priority HIGH %d", n); last = n; }
         atomic_store(&nvmtl_ws_marks_checked, now);
     }
     return atomic_load(&nvmtl_ws_marks_on) == 1;
