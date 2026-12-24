@@ -790,12 +790,17 @@ static void nvmtl_gsub_ahead_pass1(void) {
         if (result == 0) [self nvmtlCollectDeviceTiming:&part->commands];
         const uint64_t step1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         BOOL published = result == 0;
+        uint64_t p1 = step1, p2 = step1, p3 = step1;   // lag trace: release, surface out, settled; the rest is buffers
         if (published) {
             // the GPU has finished this part: its surfaces' kernel marks are released (nvmtl_ws_part_landed) before the
             // surface work below, which takes the surface's own lock
             NSMutableArray *settled = [NSMutableArray new];
-            for (NVMTLTexture *texture in nvmtl_ws_part_landed(self, _nextPart, settled)) if (![texture nvmtlSurfaceOut]) published = NO;
+            NSArray *out = nvmtl_ws_part_landed(self, _nextPart, settled);
+            p1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            for (NVMTLTexture *texture in out) if (![texture nvmtlSurfaceOut]) published = NO;
+            p2 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
             if (!nvmtl_ws_publish_settled(settled, self)) published = NO;
+            p3 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
             for (NVMTLBuffer *buffer in nvmtl_submission_copies(part->resources, YES)) nvmtl_buffer_sync_out(buffer);
         }
         const uint64_t step2 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -803,6 +808,9 @@ static void nvmtl_gsub_ahead_pass1(void) {
             syslog(LOG_ERR, "NullMoth: slow step %llu ms: gpu %llu, publish %llu, ahead %d, surfaces %lu",
                    (step2 - step0) / 1000000, (step1 - step0) / 1000000, (step2 - step1) / 1000000, (int)ahead,
                    (unsigned long)part->surfaces.count);
+        if (step2 - step0 > 50000000ull && nvmtl_ws_kernel_waits())
+            syslog(LOG_ERR, "NullMoth: slow parts: release %llu, out %llu, settled %llu, buffers %llu",
+                   (p1 - step1) / 1000000, (p2 - p1) / 1000000, (p3 - p2) / 1000000, (step2 - p3) / 1000000);
         if (!published) {
             // -3: the command buffer was made after the GPU was lost. Metal reports a removed GPU as DeviceRemoved (11).
             if (result == -3) {
