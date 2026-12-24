@@ -754,6 +754,7 @@ static void nvmtl_gsub_ahead_pass1(void) {
         if (trace) { trace->tRun = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); trace->tSub = trace->tGpu = 0; trace->ahead = ahead; }
         [self nvmtlMarkScheduled];
         if (!_legacyKernelStart) _legacyKernelStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+        const uint64_t step0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);   // lag trace: who holds the queue
         int result;
         if (part->inflight) result = nvmtl_gsub_finish(part);
         else if (part->aheadFailed) result = part->aheadFailed;
@@ -787,6 +788,7 @@ static void nvmtl_gsub_ahead_pass1(void) {
             [nvmtl_quarantined_parts addObject:part];
         }
         if (result == 0) [self nvmtlCollectDeviceTiming:&part->commands];
+        const uint64_t step1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         BOOL published = result == 0;
         if (published) {
             // the GPU has finished this part: its surfaces' kernel marks are released (nvmtl_ws_part_landed) before the
@@ -796,6 +798,11 @@ static void nvmtl_gsub_ahead_pass1(void) {
             if (!nvmtl_ws_publish_settled(settled, self)) published = NO;
             for (NVMTLBuffer *buffer in nvmtl_submission_copies(part->resources, YES)) nvmtl_buffer_sync_out(buffer);
         }
+        const uint64_t step2 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (step2 - step0 > 50000000ull && nvmtl_ws_kernel_waits())
+            syslog(LOG_ERR, "NullMoth: slow step %llu ms: gpu %llu, publish %llu, ahead %d, surfaces %lu",
+                   (step2 - step0) / 1000000, (step1 - step0) / 1000000, (step2 - step1) / 1000000, (int)ahead,
+                   (unsigned long)part->surfaces.count);
         if (!published) {
             // -3: the command buffer was made after the GPU was lost. Metal reports a removed GPU as DeviceRemoved (11).
             if (result == -3) {
