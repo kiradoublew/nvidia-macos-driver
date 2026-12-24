@@ -804,6 +804,12 @@ static void nvmtl_gsub_ahead_pass1(void) {
             for (NVMTLBuffer *buffer in nvmtl_submission_copies(part->resources, YES)) nvmtl_buffer_sync_out(buffer);
         }
         const uint64_t step2 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (step2 - step0 > 50000000ull && nvmtl_ws_kernel_waits()) {
+            double ga = 0, gb = 0;
+            if (!nvmtl_vk_interval_seconds(&part->commands.timing, &ga, &gb))
+                syslog(LOG_ERR, "NullMoth: slow gpu: start %lld, draw %lld, wake %lld", (long long)((ga * 1e9 - step0) / 1e6), (long long)((gb - ga) * 1e3), (long long)((step1 - gb * 1e9) / 1e6));
+            else syslog(LOG_ERR, "NullMoth: slow gpu: no timing");
+        }
         if (step2 - step0 > 50000000ull && nvmtl_ws_kernel_waits())
             syslog(LOG_ERR, "NullMoth: slow step %llu ms: gpu %llu, publish %llu, ahead %d, surfaces %lu",
                    (step2 - step0) / 1000000, (step1 - step0) / 1000000, (step2 - step1) / 1000000, (int)ahead,
