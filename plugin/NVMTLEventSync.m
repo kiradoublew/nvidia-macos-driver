@@ -118,7 +118,7 @@ static BOOL nvmtl_ws_surface_wait(void) {
 }
 // What one WindowServer command buffer holds: the surfaces it marked pending in the kernel, and the textures whose shared
 // VRAM its commit marked newest. early is fixed at commit (nvmtl_ws_surface_wait): the marks are released part by part.
-@interface NVMTLSurfaceHolds : NSObject { @public NSMutableSet *ids; NSSet *dirtied; BOOL early; uint64_t t0, tRun; } @end
+@interface NVMTLSurfaceHolds : NSObject { @public NSMutableSet *ids; NSSet *dirtied; BOOL early; uint64_t t0, tRun, tSub, tGpu; int ahead; } @end
 @implementation NVMTLSurfaceHolds @end
 // A texture whose part has landed while its surface is still held, published by the holder that releases it last.
 // dirtied: the commit marked its VRAM newest, so publication is bookkeeping only (nvmtlSurfaceOutDirtied:).
@@ -246,9 +246,12 @@ static NSArray *nvmtl_ws_part_landed(NVMTLCommandBuffer *cb, NSUInteger index, N
     if (holds) {   // lag trace: which half of a slow WindowServer frame took the time
         const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), run = holds->tRun ? holds->tRun : now;
         if (now - holds->t0 > 90000000ull)
-            syslog(LOG_ERR, "NullMoth: slow frame %llu ms: before run %llu, run %llu, event %d, part %lu/%lu",
-                   (now - holds->t0) / 1000000, (run - holds->t0) / 1000000, (now - run) / 1000000,
-                   part->waitEvent != nil, (unsigned long)index + 1, (unsigned long)cb->_parts.count);
+        {
+            const uint64_t sub = holds->tSub ? holds->tSub : run, gpu = holds->tGpu ? holds->tGpu : sub;
+            syslog(LOG_ERR, "NullMoth: slow frame %llu ms: queue %llu, prep %llu, submit %llu, finish %llu, ahead %d",
+                   (now - holds->t0) / 1000000, (run - holds->t0) / 1000000, (sub - run) / 1000000,
+                   (gpu - sub) / 1000000, (now - gpu) / 1000000, holds->ahead);
+        }
     }
     if (!holds || !holds->early) { for (NVMTLTexture *t in part->surfaces) [publish addObject:t]; return publish; }
     NSMutableArray *last = [NSMutableArray new];
@@ -748,7 +751,7 @@ static void nvmtl_gsub_ahead_pass1(void) {
     }
     if (part->commands.cb || ahead) {
         NVMTLSurfaceHolds *trace = objc_getAssociatedObject(self, nvmtl_ws_marks_key);
-        if (trace) trace->tRun = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (trace) { trace->tRun = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); trace->tSub = trace->tGpu = 0; trace->ahead = ahead; }
         [self nvmtlMarkScheduled];
         if (!_legacyKernelStart) _legacyKernelStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
         int result;
@@ -763,7 +766,9 @@ static void nvmtl_gsub_ahead_pass1(void) {
             nvmtl_inflight *f = nvmtl_vk_inflight_new();
             if (!f) result = nvmtl_vk_submit_wait(&part->commands);
             else {
+                if (trace) trace->tSub = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
                 result = nvmtl_vk_submit_begin(&part->commands, f);
+                if (trace) trace->tGpu = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
                 if (!result) {
                     @synchronized ([NVMTLCommandBuffer class]) {
                         if (_nextSubmit <= _nextPart) _nextSubmit = _nextPart + 1;
