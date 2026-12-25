@@ -66,3 +66,9 @@ cd ~/nm && git switch my && git fetch upstream --tags && git rebase --onto v3.5.
 ## кто тормозит выключение
 
     sudo grep -h "did not exit" /var/log/com.apple.xpc.launchd/launchd.log* | tail -20
+
+## где мы и что дальше (24.12)
+
+- стоит сборка gputrace плюс NVRM_EVENT_WAIT=0
+- дальше: тест surfkeep , потом devnull , потом оставленные вместе
+- откат на прошлую сборку: поставить ~/NVMTLDriver.prev
