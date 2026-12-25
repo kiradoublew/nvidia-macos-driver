@@ -1728,6 +1728,23 @@ static char nvmtl_surface_cache_key;
     if (nvmtl_pixfmt(d.pixelFormat, &vkf, &bpp, &a8)) return nil;
     int wantStex = (d.usage & MTLTextureUsageShaderWrite) != 0;
     NSArray *key = surf ? @[@(IOSurfaceGetID(surf)), @(plane), @(w), @(h), @(d.pixelFormat), @(t->_ropt), @(t->_fbo)] : nil;
+    // NVMTL_SURF_KEEP=1, WindowServer only: keep the last VRAM-backed wrappers alive and hand the same object back for an
+    // identical request, so the surface's memory is not imported and bound again. Each entry retains its IOSurface.
+    static int keepOn = -1;
+    if (keepOn < 0) { const char *e = getenv("NVMTL_SURF_KEEP"), *me = getprogname();
+        keepOn = e && e[0] == '1' && me && !strcmp(me, "WindowServer"); }
+    static NSMutableDictionary *kept; static NSMutableArray *order; static unsigned long hits;
+    NSArray *kkey = nil;
+    if (keepOn && key) {
+        MTLTextureSwizzleChannels z = d.swizzle;
+        kkey = [key arrayByAddingObjectsFromArray:@[@(d.usage), @(z.red), @(z.green), @(z.blue), @(z.alpha), @(d.textureType), @(d.mipmapLevelCount)]];
+        if (!kept) { kept = [NSMutableDictionary new]; order = [NSMutableArray new]; }
+        NVMTLTexture *hit = kept[kkey];
+        if (hit && hit->_surf == surf) {
+            if (++hits == 1 || hits % 2000 == 0) syslog(LOG_ERR, "NullMoth: keep hits %lu, held %lu", hits, (unsigned long)kept.count);
+            return hit;
+        }
+    }
     NVMTLTexture *backing = key ? [cache objectForKey:key] : nil;
     // Failed BAR imports use a private image. Repeated wrappers of the same
     // surface must share that image, just as successful family imports do,
@@ -1751,6 +1768,11 @@ static char nvmtl_surface_cache_key;
     t->_usage = nvmtl_surface_usage(d.usage, t->_fbo, t->_stex);
     nvmtl_texture_desc_swizzle(t, d);
     if (key && !t->_vramOn) [cache setObject:t forKey:key];
+    if (kkey && t->_vramOn) {
+        if (!kept[kkey]) [order addObject:kkey];
+        kept[kkey] = t;
+        if (order.count > 24) { [kept removeObjectForKey:order[0]]; [order removeObjectAtIndex:0]; }
+    }
     nvlog("newTextureWithDescriptor:iosurface:%p plane:%lu -> %p (%zux%zu fmt %lu)",
           (void *)surf, (unsigned long)plane, (__bridge void *)t, w, h, (unsigned long)d.pixelFormat);
     return t; }
