@@ -77,4 +77,4 @@ cd ~/nm && git switch my && git fetch upstream --tags && git rebase --onto v3.5.
 
 * devnull и SCHEDULE_AFTER откатил , курсоры вернулись
 * стоит сборка ~/NVMTLDriver.before_devnull
-* дальше: NVMTL_SURF_IMPORT_CACHE=1 , потом Chrome с ускорением против Safari
+* дальше: NVMTL_SURF_IMPORT_CACHE=1 — ФАТАЛЬНЫЙ ЭКСПЕРИМЕНТ. система намертво зависла. настройку не использовать и повторно не тестировать. , теперь Chrome с ускорением против Safari
