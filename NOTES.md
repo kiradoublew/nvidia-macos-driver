@@ -72,3 +72,9 @@ cd ~/nm && git switch my && git fetch upstream --tags && git rebase --onto v3.5.
 - стоит сборка gputrace плюс NVRM_EVENT_WAIT=0
 - дальше: тест surfkeep , потом devnull , потом оставленные вместе
 - откат на прошлую сборку: поставить ~/NVMTLDriver.prev
+
+## где мы и что дальше (25.12)
+
+* devnull и SCHEDULE_AFTER откатил , курсоры вернулись
+* стоит сборка ~/NVMTLDriver.before_devnull
+* дальше: NVMTL_SURF_IMPORT_CACHE=1 , потом Chrome с ускорением против Safari
