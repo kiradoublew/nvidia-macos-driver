@@ -350,8 +350,8 @@ cd /Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS && sudo cp ~/NVMTLDrive
 
 ## новая версия драйвера
 
-сначала git tag на my с датой и старой версией и push , оригинал новой версии сохранить в ~/NVMTLDriver.stock-ВЕРСИЯ , дальше по TEMPLATE.md
+сначала git tag на my с датой и старой версией и push , оригинал новой версии сохранить в ~/NVMTLDriver.stock-ВЕРСИЯ , дальше по TEMPLATE.md , вместо ВЕРСИЯ подставить номер нового тега
 
 ```bash
-cd ~/nm && git switch my && git fetch upstream --tags && git merge v3.5.0
+cd ~/nm && git switch my && git fetch upstream --tags && git merge vВЕРСИЯ
 ```
