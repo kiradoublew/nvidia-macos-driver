@@ -2918,6 +2918,18 @@ int nvmtl_vk_accel_surface_wait(void)
     IOObjectRelease(s);
     return on == 1;
 }
+/* the import only needs some fd to consume: dup one /dev/null descriptor instead of opening the path every time */
+static int nvmtl_null_fd(void)
+{
+    static int base = -1;
+    if (__atomic_load_n(&base, __ATOMIC_ACQUIRE) < 0) {
+        int fd = open("/dev/null", O_RDONLY | O_CLOEXEC), none = -1;
+        if (fd >= 0 && !__atomic_compare_exchange_n(&base, &none, fd, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) close(fd);
+    }
+    int b = __atomic_load_n(&base, __ATOMIC_ACQUIRE);
+    return b < 0 ? -1 : fcntl(b, F_DUPFD_CLOEXEC, 0);
+}
+
 int nvmtl_vk_surface_vram(uint32_t surfaceID, uint32_t plane, size_t need, nvk_buffer *out)
 {
     memset(out, 0, sizeof *out);
@@ -2927,7 +2939,7 @@ int nvmtl_vk_surface_vram(uint32_t surfaceID, uint32_t plane, size_t need, nvk_b
     if (mt < 0) return -1;
     nvmtl_vram_rec r = { 3, surfaceID, plane, 0, (uint64_t)need };
     VkImportMemoryFdInfoKHR imp = { VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR, NULL, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT,
-                                    open("/dev/null", O_RDONLY | O_CLOEXEC) };
+                                    nvmtl_null_fd() };
     if (imp.fd < 0) return -1;
     VkMemoryAllocateInfo mai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &imp, need, (uint32_t)mt };
     VkDeviceMemory m = VK_NULL_HANDLE;
