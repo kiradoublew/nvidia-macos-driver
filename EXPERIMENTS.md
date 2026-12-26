@@ -10,6 +10,47 @@
 - включено: debug.nvaccel_pageoff_unlocked_wait=1 (автозапуск /Library/LaunchDaemons/com.kira.nvfix.plist)
 - выключено: NVRM_EVENT_WAIT=0 (строка в nvrm610.conf закомментирована , копия конфига nvrm610.conf.bak-дата-время рядом)
 
+## ✅ оставлено и работает (проверить после обновлений)
+
+для ИИ: после новой версии драйвера или macOS сначала проверить , не исправлено ли это уже и есть ли ещё настройка , потом включать по одной
+
+обе вещи это настройки , кода драйвера мы не меняли
+
+### лаг переключения окон [2026-12-24-1]
+
+- что делает: включает настройку драйвера pageoff_unlocked_wait ; по ощущениям лаг был 4-5/10 , стал ~1/10
+- проверить: `sysctl debug.nvaccel_pageoff_unlocked_wait` (должно быть 1 ; если такой настройки нет , в новой версии её убрали)
+- включить: `sudo sysctl debug.nvaccel_pageoff_unlocked_wait=1`
+- выключить: то же с 0 , и убрать автозапуск
+- автозапуск: /Library/LaunchDaemons/com.kira.nvfix.plist
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.kira.nvfix</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>for i in $(seq 60); do /usr/sbin/sysctl debug.nvaccel_pageoff_unlocked_wait=1 &amp;&amp; exit 0; sleep 2; done</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>
+```
+
+### значки грузятся заново [2026-12-26-1]
+
+- что делает: выключает службу macOS , которая стирала кэш значков без сопряжённых устройств
+- проверить: `launchctl print-disabled gui/$(id -u) | grep appplaceholder`
+- включить: `launchctl disable gui/$(id -u)/com.apple.appplaceholdersyncd` , перезагрузиться два раза
+- вернуть как было: то же с enable
+- от драйвера не зависит , проверять после обновления macOS
+
 ## оставили
 
 - [2026-12-24-1] pageoff_unlocked_wait=1 , 24.12 , 3.4.1 , macOS 26.7.4 , коммита нет (sysctl)
