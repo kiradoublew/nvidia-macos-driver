@@ -670,6 +670,12 @@ class NVRMNVDAFramebuffer : public IOFramebuffer {
     // The scanout and cursor bytes this head mapped into BAR1 (video memory only), counted once into gVramDisplayBytes.
     NvU64 fScanoutBarBytes = 0, fCursorBarBytes = 0;
     unsigned fModeSwitches = 0, fValidateCalls = 0, fValidateOk = 0;
+    // NVKMS validates a mode on every getDisplayMode, and edidModeFor walks the whole list: keep the answers
+    struct ModeAt { struct NvKmsKapiDisplayMode m; int r; NvBool valid, pref, have; } fAt[256] = {};
+    NvKmsKapiDisplay fAtDpy = 0;
+    unsigned fAtHit = 0, fAtMiss = 0;
+    uint64_t fAtAbs = 0;
+    int modeAt(NvU32 i, struct NvKmsKapiDisplayMode *m, NvBool *valid, NvBool *pref);
     bool fBootInDT = false;
     bool fKmsModesLogged = false;   // the per-mode NVKMS listing is printed once, on the first enumeration
     int dtIndex(IODisplayModeID id) const;
@@ -1935,6 +1941,7 @@ static bool nvrmEdidSerialString(const NvU8 *edid, char *out, unsigned outSize)
 void NVRMNVDAFramebuffer::takeEdid(const NvU8 *src, NvU32 size)
 {
     fEdidSize = (NvU16)(size > sizeof fEdid ? sizeof fEdid : size);
+    fAtDpy = 0;   // another monitor: ask again
     nvu_copy(fEdid, src, fEdidSize);
     nvrmEdidPanelSizeMm(fEdid, fEdidSize, &fEdidMmW, &fEdidMmH);
     if (!nvrmEdidVerticalRange(fEdid, fEdidSize, &fVrrMinHz, &fVrrMaxHz)) fVrrMinHz = fVrrMaxHz = 0;
@@ -3743,13 +3750,26 @@ void NVRMNVDAFramebuffer::dtToKapi(const IODetailedTimingInformationV2 *d, struc
     k.flags.hSyncPos = (d->horizontalSyncConfig & 1) ? 1 : 0; k.flags.hSyncNeg = k.flags.hSyncPos ? 0 : 1;
     k.flags.vSyncPos = (d->verticalSyncConfig & 1) ? 1 : 0;   k.flags.vSyncNeg = k.flags.vSyncPos ? 0 : 1;
 }
+int NVRMNVDAFramebuffer::modeAt(NvU32 i, struct NvKmsKapiDisplayMode *m, NvBool *valid, NvBool *pref)
+{
+    int use = 1; PE_parse_boot_argn("nvfbmodecache", &use, sizeof use);
+    if (fAtDpy != fDisplay) { for (unsigned k = 0; k < 256; k++) fAt[k].have = NV_FALSE; fAtDpy = fDisplay; }
+    ModeAt &c = fAt[i & 255];
+    if (use && c.have) { fAtHit++; memcpy(m, &c.m, sizeof *m); *valid = c.valid; *pref = c.pref; return c.r; }
+    const uint64_t t0 = mach_absolute_time();
+    const int r = fKms->getDisplayMode(fDev, fDisplay, i, m, valid, pref);
+    fAtAbs += mach_absolute_time() - t0;
+    fAtMiss++;
+    if (r >= 0) { memcpy(&c.m, m, sizeof *m); c.r = r; c.valid = *valid; c.pref = *pref; c.have = NV_TRUE; }
+    return r;
+}
 bool NVRMNVDAFramebuffer::edidModeFor(const IODetailedTimingInformationV2 *d, struct NvKmsKapiDisplayMode *out)
 {
     if (!fKms || !fDev || !fDisplay || !d->pixelClock) return false;
     const NvU32 ht = d->horizontalActive + d->horizontalBlanking, vt = d->verticalActive + d->verticalBlanking;
     for (NvU32 i = 0; i < 256; i++) {
         struct NvKmsKapiDisplayMode m = {}; NvBool valid = NV_FALSE, pref = NV_FALSE;
-        int r = fKms->getDisplayMode(fDev, fDisplay, i, &m, &valid, &pref);
+        int r = modeAt(i, &m, &valid, &pref);
         if (r < 0) break;
         if (r == 0 || !valid) continue;
         const struct NvKmsKapiDisplayModeTimings &k = m.timings;
@@ -4099,6 +4119,10 @@ IOReturn NVRMNVDAFramebuffer::validateDetailedTiming(void *description, IOByteCo
             dtToKapi(d, &m);
             if (!fKms->validateDisplayMode(fDev, fDisplay, &m)) why = "NVKMS validateDisplayMode refused the raster (not an EDID mode)";
         }
+    }
+    if (fValidateCalls % 25 == 0) {
+        uint64_t ns = 0; absolutetime_to_nanoseconds(fAtAbs, &ns);
+        FBLOG("modecache: nvkms %u (%llu ms) cached %u", fAtMiss, (unsigned long long)(ns / 1000000), fAtHit);
     }
     if (fValidateCalls <= 48 || why == nullptr)
         FBLOGV("fb%u validateDetailedTiming #%u id 0x%x %ux%u%s%ux%u rotation 0x%x pclk %llu -> %s", fIndex, fValidateCalls, (unsigned)d->detailedTimingModeID,
