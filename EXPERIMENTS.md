@@ -468,6 +468,24 @@ cd /Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS && sudo cp ~/NVMTLDrive
 - ощущения и побочные эффекты: значки есть ; побочных пока не замечено
 - почему такой статус: проблема ушла на проверенных приложениях
 - коммит: 9da3c51
+- добавленные 13 строк (первые 7: выбор форматов , остальные 6: достроить мелкие уровни у копии):
+
+```objc
+// Formats a linear blit can filter that nvmtl_mip_autofill, which averages 8-bit channels on the CPU, leaves out.
+static BOOL nvmtl_mips_after_copy(MTLPixelFormat f) {
+    switch (f) {
+        case MTLPixelFormatR16Float: case MTLPixelFormatRG16Float: case MTLPixelFormatRGBA16Float:
+        case MTLPixelFormatRGB10A2Unorm: case MTLPixelFormatBGR10A2Unorm: case MTLPixelFormatRG11B10Float: return YES;
+        default: return NO; }
+}
+    // The buffer holds level 0 only. replaceRegion fills the smaller levels for 8-bit formats (nvmtl_mip_autofill); the wider
+    // ones are made here, or a minified draw samples empty levels: WindowServer wraps app icons as mipmapped RGBA16Float.
+    if (c && d.mipmapLevelCount > 1 && nvmtl_mips_after_copy(d.pixelFormat)) {
+        NVMTLTexture *t = (NVMTLTexture *)c;
+        if (nvmtl_vk_image_gen_mipmaps(t->_q, [t nvi])) nvlog("newTiledTextureWithDescriptor: mip levels of the %lux%lu copy FAILED", (unsigned long)d.width, (unsigned long)d.height);
+    }
+```
+
 - как вернуть или перенести: git revert 9da3c51 и пересобрать , или поставить ~/NVMTLDriver.stock
 
 
@@ -484,6 +502,15 @@ cd /Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS && sudo cp ~/NVMTLDrive
 - установлено: 3.4.1 плюс [2026-12-26-3] ; включено: pageoff_unlocked_wait=1 , -nvrmnobootscreen , appplaceholdersyncd выключен ; выключено: NVRM_EVENT_WAIT=0
 - дальше: долгое выключение
 
+## 2026-12-27
+
+### наблюдение: запуск по логу
+
+- пароля при входе нет , рабочий стол открывается сам
+- от старта ядра: NVRM стартует ~9 с , экран поднят ~15 с (uptime 15703 мс) , Dock и Finder ~23 с
+- запуск GSP go(2): 3671 мс , замер голов 1 с , пауза перед стартом 0,5 с
+- не измерено: что занимает ~8 с между экраном и рабочим столом
+
 ## новая версия драйвера
 
 сначала git tag на my с датой и старой версией и push , оригинал новой версии сохранить в ~/NVMTLDriver.stock-ВЕРСИЯ , дальше по TEMPLATE.md , вместо ВЕРСИЯ подставить номер нового тега
@@ -491,3 +518,5 @@ cd /Library/GPUBundles/NVMTLDriver.bundle/Contents/MacOS && sudo cp ~/NVMTLDrive
 ```bash
 cd ~/nm && git switch my && git fetch upstream --tags && git merge vВЕРСИЯ
 ```
+
+если в новой версии есть PR #756 и plugin/NVMTLObjects.m конфликтует , брать вариант автора: `git checkout --theirs plugin/NVMTLObjects.m && git add plugin/NVMTLObjects.m` (берёт файл автора целиком , сначала убедиться , что других наших правок в нём нет)
