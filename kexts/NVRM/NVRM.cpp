@@ -986,7 +986,7 @@ static const char *otherDisplayHolding(IOPCIDevice *self, uint64_t phys, uint64_
 void NVRM::snapshotBootScreen()
 {
     char nb[8] = { 0 };
-    if (PE_parse_boot_argn("-nvrmnosnapshot", nb, sizeof(nb))) { LOG("boot screen: snapshot OFF (-nvrmnosnapshot)"); return; }
+    if (PE_parse_boot_argn("-nvrmnobootscreen", nb, sizeof(nb))) { LOG("boot screen: snapshot OFF (-nvrmnobootscreen)"); return; }
     PE_Video v; bzero(&v, sizeof v);
     if (!getPlatform() || getPlatform()->getConsoleInfo(&v) != kIOReturnSuccess || !v.v_baseAddr || v.v_depth != 32
         || !v.v_width || !v.v_height || v.v_rowBytes < v.v_width * 4) {
@@ -1015,12 +1015,7 @@ void NVRM::snapshotBootScreen()
     const uint64_t t0 = mach_absolute_time();
     const volatile uint64_t *in = (const volatile uint64_t *)map->getVirtualAddress();
     uint64_t *out = (uint64_t *)dst->getBytesNoCopy();
-    // Uncached reads of the console take seconds for the whole screen. The logo and the progress bar are in the middle:
-    // read only that part and fill the rest with the corner colour.
-    const uint64_t row = v.v_rowBytes / 8, words = v.v_width / 2, lines = v.v_height, bg = in[0];
-    for (uint64_t i = 0; i < size / 8; i++) out[i] = bg;
-    for (uint64_t y = lines * 3 / 8; y < lines * 3 / 4; y++)
-        for (uint64_t x = words * 3 / 8; x < words * 5 / 8; x++) out[y * row + x] = in[y * row + x];
+    for (uint64_t i = 0; i < size / 8; i++) out[i] = in[i];
     uint64_t ns = 0; absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
     map->release(); src->release();
     fBootScreen = dst; fBootW = (uint32_t)v.v_width; fBootH = (uint32_t)v.v_height; fBootPitch = (uint32_t)v.v_rowBytes;
