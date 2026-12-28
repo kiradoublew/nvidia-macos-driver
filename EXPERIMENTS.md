@@ -5,7 +5,8 @@
 ## что сейчас
 
 - драйвер 3.4.1 , macOS 26.7.4 , железо: i5 11400F , RTX 3050 , 165 гц
-- ветка: my (код = 3.4.1 плюс [2026-12-26-3] , плюс записи)
+- ветка: my (код = 3.4.1 плюс [2026-12-26-3] , кэш режимов NVRMFB 27.12 , [2026-12-28-1] , [2026-12-28-2] ; [2026-12-28-3] закоммичен и откачен)
+- NVRM на Mac на момент записи 28.12: uuid 5CFFDE27-F53A-39A8-ACE3-E8B823874D65 (две правки: [2026-12-28-1] и [2026-12-28-2]) ; откат на заводской: `sudo sh ~/nvrmback.sh`
 - на Mac: плагин 3.4.1 с правкой [2026-12-26-3] ; оригинал для отката ~/NVMTLDriver.stock
 - в OpenCore (EFI/OC/config.plist , копия config.plist.bak рядом): boot-arg -nvrmnobootscreen [2026-12-26-2]
 - включено: debug.nvaccel_pageoff_unlocked_wait=1 (автозапуск /Library/LaunchDaemons/com.kira.nvfix.plist)
@@ -69,9 +70,12 @@
 - [2026-12-26-1] значки: выключен appplaceholdersyncd , 26.12 , 3.4.1 , macOS 26.7.4 , коммита нет (launchctl)
 - [2026-12-26-2] запуск: -nvrmnobootscreen , 26.12 , 3.4.1 , коммита нет (OpenCore)
 - [2026-12-26-3] Spotlight: PR #756 , 26.12 , 3.4.1 , коммит 9da3c51
+- [2026-12-28-1] запуск: короткий замер частоты экрана в NVRM , 28.12 , 3.4.1 , коммит 85a7c38
+- [2026-12-28-2] запуск: без запроса UUID через PBI , 28.12 , 3.4.1 , коммит b732e46
 
 ## возможно вернёмся
 
+- [2026-12-28-3] яблоко на загрузке , копия только середины картинки: коммит d01d04d , revert 1d21223 ; с чего начать: снять две загрузки на телефон
 - [2026-12-25-5] imgpark: эффект не виден на фоне разброса
 - [2026-12-25-6] devnull: эффект не виден на фоне разброса
 - [2026-12-25-7] NVRM_EVENT_WAIT: сейчас выключен , наблюдать ощущения и затыки
@@ -522,6 +526,106 @@ static BOOL nvmtl_mips_after_copy(MTLPixelFormat f) {
 - откат: sudo sh ~/fbback.sh , заводская копия в ~/fb-backup
 - после обновления драйвера фикс пропадёт из системы , NVRMFB пересобрать
 - не проверено: подключение второго монитора и смена монитора на ходу
+
+## 2026-12-28
+
+macOS 26.7.4 , драйвер 3.4.1 , цель дня: быстрый запуск и яблоко без разрывов
+
+[2026-12-28-1] короткий замер частоты экрана
+СТАТУС: оставили
+проблема и зачем: measureBootRaster ждал по 250 мс на каждом из 4 выходов , включая пустые
+язык , файл , функция: C++ , kexts/NVRM/NVRM.cpp , measureBootRaster
+было -> стало: цикл 250 мс всегда -> выход после 9 переходов кадра , пустой выход отсекается за 50 мс
+как тестировали: секундомер , лог ядра , слепок spindump
+цифры до и после: замер ~1,2 с (слепок) -> ~0,3 с (лог) ; секундомер 27 -> 26 с , по одному замеру
+ощущения и побочные эффекты: разница почти не заметна ; частота намерена 59,950 гц , побочных эффектов не замечено
+коммит: 85a7c38
+
+[2026-12-28-2] без запроса UUID через PBI
+СТАТУС: оставили
+проблема и зачем: карта не отвечает на запрос PBI , драйвер ждал таймаут , потом брал UUID через gpuGetGidInfo
+язык , файл , функция: патч kexts/NVRM/patches/620-darwin-skip-pbi-uuid.patch , osapi.c , RmGetGpuUuidRaw ; в build/build_rm620.sh patch запускается с -f , чтобы не задавал скрытых вопросов
+было -> стало: pciPbiReadUuid вызывается -> под NV_DARWIN не вызывается
+цифры до и после (лог): go(2) 3675 -> 2214 мс ; экран отдан системе на 14918 -> 13207 мс ; секундомер 26 -> 25 с
+ощущения и побочные эффекты: быстрее , но пока не значительно ; побочных эффектов не замечено
+коммит: b732e46
+
+[2026-12-28-3] копия только середины загрузочной картинки
+СТАТУС: возможно вернёмся
+проблема и зачем: чёрный экран посреди загрузки из за -nvrmnobootscreen [2026-12-26-2]
+язык , файл , функция: C++ , kexts/NVRM/NVRM.cpp , snapshotBootScreen
+было -> стало: копия всего экрана (~4,3 с) , выключена флагом -> копируется только середина ; выключатель переименован в -nvrmnosnapshot , старый флаг в OpenCore игнорируется
+цифры (лог): копия 254 мс ; go(2) 2198 мс ; экран отдан на 13442 мс (+235 мс) ; картинка нарисована NVRMFB
+секундомер: один раз почти 27 с против 25 с , по логу такой разницы нет
+ощущения: чёрный экран посреди загрузки остался , мигнуло , появилось яблоко ; торможение перед концом загрузки
+что пробовали и что не проверено: длительность чёрного экрана не измерена , нужны видео двух загрузок
+коммит: d01d04d , revert: 1d21223 ; собранный kext: ~/nvrm-build3/out-apple , ставится nvrm_install3.sh
+
+### как собирать NVRM
+
+- исходники NVIDIA: ~/ogkm-620.70.06 (тег 620.70.06)
+- обязательно: в src/nvidia-modeset/Makefile убрана строка -mfunction-return=thunk-extern , иначе kext просит __x86_return_thunk , которого в ядре macOS нет (такой kext не ставили)
+- порядок: build/build_rm620.sh РАБОЧАЯ ~/ogkm-620.70.06 ; build/build_kms620.sh РАБОЧАЯ ; build/build_nvrm.sh ~/nm/kexts/NVRM РАБОЧАЯ/ogkm-620.70.06 РАБОЧАЯ/out
+- проверка: `nm -u .../NVRM | grep thunk` пусто ; сборка без правок совпала с релизной по uuid и размеру кода
+- для правки только NVRM.cpp хватает build_nvrm.sh в готовой рабочей папке ~/nvrm-build3
+- копия заводского NVRM и кэша: ~/nvrm-backup , не удалять
+- если чёрный экран: меню `1401: Start once without the NVIDIA driver` , затем `sudo sh ~/nvrmback.sh`
+
+установка (скрипт nvrm_install3.sh , путь к сборке в NEWBIN):
+
+```bash
+#!/bin/bash
+# Installs NVRM.kext with changes 1, 2 and 3. Does not reboot.
+set -euo pipefail
+EXT=/Library/Extensions; K=$EXT/NVRM.kext; BIN=$K/Contents/MacOS/NVRM
+KC=/Library/KernelCollections/AuxiliaryKernelExtensions.kc
+NEWBIN=$HOME/nvrm-build3/out-apple/NVRM.kext/Contents/MacOS/NVRM
+B=$HOME/nvrm-backup; S=$HOME/nvrm-stage
+
+uuid() { otool -l "$1" | awk '/LC_UUID/{getline; getline; print $2; exit}'; }
+[ "$(nm -u "$NEWBIN" | grep -c thunk)" = 0 ] && [ "$(uuid "$NEWBIN")" != 7B01D80D-3770-32C3-BB83-CF871C78E78D ] || { echo "STOP: bad NVRM build"; exit 1; }
+echo "installing $(uuid "$NEWBIN")"
+sudo -v
+if [ ! -d "$B/NVRM.kext" ]; then
+  [ "$(md5 -q "$BIN")" = 0baee8d00c41216bc81fac786bb180c7 ] || { echo "STOP: installed NVRM is not stock"; exit 1; }
+  mkdir -p "$B"; cp "$KC" "$B/aux.kc"; cp -R "$K" "$B/NVRM.kext"
+fi
+printf 'cp -R "%s/NVRM.kext/." "%s/" && cp "%s/aux.kc" "%s" && echo ROLLBACK OK\n' "$B" "$K" "$B" "$KC" > "$HOME/nvrmback.sh"
+
+# sign a staged copy, so the installed kext is touched only when everything is ready
+mkdir -p "$S"; cp -R "$B/NVRM.kext/." "$S/NVRM.kext/"
+cp "$NEWBIN" "$S/NVRM.kext/Contents/MacOS/NVRM"
+codesign -f -s - "$S/NVRM.kext"
+codesign --verify "$S/NVRM.kext"
+
+ids() { sudo kmutil inspect -a x86_64 -A "$1" 2>/dev/null | grep -oE '(com|org|as)\.[A-Za-z0-9._-]+' | sort -u; }
+ids "$KC" > /tmp/ids.old
+trap 'echo "FAILED, restoring"; sudo sh "$HOME/nvrmback.sh"' ERR
+sudo cp -R "$S/NVRM.kext/." "$K/"
+NEW=$KC.kira-new; sudo rm -f "$NEW"
+sudo kmutil create -n aux --volume-root / --allow-missing-kdk --kernel /System/Library/Kernels/kernel \
+  -B /System/Library/KernelCollections/BootKernelExtensions.kc \
+  -S /System/Library/KernelCollections/SystemKernelExtensions.kc \
+  --repository "$EXT" -A "$NEW" -z
+ids "$NEW" > /tmp/ids.new
+LOST=$(comm -23 /tmp/ids.old /tmp/ids.new)
+[ -z "$LOST" ] || { echo "STOP: new collection lost: $LOST"; sudo sh "$HOME/nvrmback.sh"; exit 1; }
+sudo mv -f "$NEW" "$KC"
+echo "INSTALLED. rollback: sudo sh ~/nvrmback.sh"
+```
+
+### найдено , но не проверено или не сделано
+
+- кэш шейдеров у WindowServer похоже не работает (в слепке нет его потока disk$0) , запуск это по слепку не держит
+- smooth takeover: функция nvrm_xnu_smooth_takeover есть , но в релизном NVRM её никто не вызывает , убирать -nvkmsnosmooth бесполезно
+- boot-arg nvrmsettle=0: минус ~0,5 с паузы перед стартом , не пробовали
+- время от экрана до рабочего стола не разобрано
+
+### конец дня
+
+- включено как раньше: pageoff_unlocked_wait=1 , -nvrmnobootscreen , appplaceholdersyncd выключен
+- дальше: 1) видео загрузки на двух и на трёх правках , сравнить чёрный экран и общее время , решить [2026-12-28-3] ; 2) вывести в лог, когда гаснет и оживает экран (headWatch) ; 3) проверить оставленные правки вместе
+- напоминание: сделать ZIP копию ~/nm
 
 ## новая версия драйвера
 
