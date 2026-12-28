@@ -1,0 +1,16 @@
+diff --git a/src/nvidia/arch/nvalloc/unix/src/osapi.c b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+index 51c3f09..9830d91 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/osapi.c
++++ b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+@@ -351,7 +351,11 @@ const NvU8 * RmGetGpuUuidRaw
+ 
+             if (rmStatus == NV_ERR_NOT_SUPPORTED)
+             {
++#if !defined(NV_DARWIN)
+                 rmStatus = pciPbiReadUuid(pNv->handle, pNv->nv_uuid_cache.uuid);
++#endif
++                // NV_DARWIN: an RTX 3050 never answers PBI, the poll ran to its ~1.9 s timeout on every boot.
++                // NOT_SUPPORTED stays, and the UUID comes from gpuGetGidInfo() below, as it did after the timeout.
+             }
+ 
+             pNv->nv_uuid_cache.pci_uuid_read_attempted = NV_TRUE;
