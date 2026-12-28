@@ -1056,7 +1056,7 @@ void NVRM::measureBootRaster()
             if (v > maxv) maxv = v;
             last = v;
             absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
-        } while (ns < 250000000ull);
+        } while (ns < 250000000ull && wraps < 9 && (moves || ns < 50000000ull));   // enough periods, or a head that is not running
         uint64_t span = 0; if (wraps >= 2) absolutetime_to_nanoseconds(tLast - tFirst, &span);
         const uint32_t mhz = (wraps >= 2 && span) ? (uint32_t)((uint64_t)(wraps - 1) * 1000000000000ull / span) : 0;
         const uint32_t vt = rs >> 16, ht = rs & 0xffff;
