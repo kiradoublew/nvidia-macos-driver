@@ -1084,6 +1084,11 @@ static void nvmtl_dlss_device_features(VkPhysicalDeviceVulkan11Features *v11, Vk
     nvlog("dlss: core 1.1/1.2 device features widened to what the device supports");
 }
 
+// WindowServer runs with effective uid 88 and real uid 0. Mesa turns its disk cache off when the two differ
+// (__normal_user), so NAK recompiled every WindowServer pipeline after each boot. The ICD alone is told they match.
+static uid_t nvmtl_icd_getuid(void) { return geteuid(); }
+static gid_t nvmtl_icd_getgid(void) { return getegid(); }
+
 static int nvmtl_vk_initialize(void)
 {
     if (g_state) return g_state == 1 ? 0 : -1;
@@ -1129,6 +1134,11 @@ static int nvmtl_vk_initialize(void)
             nvlog("vk: driver opened directly: %s (image %s)", NVMTL_ICD_LIB, nvmtl_image_ident((const void *)pvkGetInstanceProcAddr, vid, sizeof vid));
             { int rb = nvmtl_rebind_import((const void *)pvkGetInstanceProcAddr, "_sysconf", (void *)nvmtl_sysconf);
               if (rb <= 0) nvlog("vk: memory-size fallback missing: _sysconf not rebound in %s (%d) -- sandboxed apps may have no device", NVMTL_ICD_LIB, rb); }
+            if (getuid() == 0 && geteuid() == 88) {
+                int ru = nvmtl_rebind_import((const void *)pvkGetInstanceProcAddr, "_getuid", (void *)nvmtl_icd_getuid);
+                int rg = nvmtl_rebind_import((const void *)pvkGetInstanceProcAddr, "_getgid", (void *)nvmtl_icd_getgid);
+                if (ru <= 0 || rg <= 0) nvlog("vk: Mesa disk cache stays off: getuid %d getgid %d not rebound", ru, rg);
+            }
             if (nvmtl_vk_vendor() == 0x10de) { int rb = nvmtl_rebind_import((const void *)pvkGetInstanceProcAddr, "_open", (void *)nvmtl_icd_open);
               if (rb <= 0) nvlog("vk: owned handle fallback missing: _open not rebound in %s (%d)", NVMTL_ICD_LIB, rb); }
             pnvk_stage_import = (void (*)(const nvmtl_vram_rec *))dlsym(g_lib, "nvmtl_nvk_stage_import");
