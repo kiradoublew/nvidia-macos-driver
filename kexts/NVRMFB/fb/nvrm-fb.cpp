@@ -3157,7 +3157,22 @@ bool NVRMNVDAFramebuffer::applyMode()
     lr->config.compParams.compMode = NVKMS_COMPOSITION_BLENDING_MODE_OPAQUE; lr->config.minPresentInterval = 1;
     lr->flags.surfaceChanged = lr->flags.srcXYChanged = lr->flags.srcWHChanged = lr->flags.dstXYChanged = lr->flags.dstWHChanged = NV_TRUE;
     nvrmUnownedHeadsOff(cfg);
-    NvBool ok = submitConfig(cfg, rep, NV_TRUE, true);
+    // Try to keep the firmware's running mode and only flip our painted surface onto the head (no blank screen).
+    // If NVKMS refuses, the request is restored and the full mode set below runs as before.
+    NvBool ok = NV_FALSE;
+    {
+        const NvU32 mask = cfg->headsMask;
+        cfg->headsMask = 1u << fHead;
+        hr->flags.activeChanged = hr->flags.displaysChanged = hr->flags.modeChanged = NV_FALSE;
+        ok = submitConfig(cfg, rep, NV_TRUE, true);
+        FBLOG("flip first: %u (flipResult %d)", (unsigned)ok, (int)rep->flipResult);
+        if (!ok) {
+            cfg->headsMask = mask;
+            hr->flags.activeChanged = hr->flags.displaysChanged = hr->flags.modeChanged = NV_TRUE;
+            nvu_zero(rep, sizeof *rep);
+        }
+    }
+    if (!ok) ok = submitConfig(cfg, rep, NV_TRUE, true);
     // A refused first mode set leaves WindowServer asserting in CGXMappedDisplayStart and crash-looping (an RTX 3060 at
     // 1920x1080, 2.1.0 and 2.2.0). First retry with the mode NVKMS validated for the same raster, when it differs from the
     // firmware's timing (it scans out the same surface).
