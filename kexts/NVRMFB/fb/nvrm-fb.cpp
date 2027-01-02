@@ -870,13 +870,24 @@ public:
             if (fModeSet && fCurId != kModeId && fCurDT.pixelClock) { fDT[0] = fCurDT; fDT[0].detailedTimingModeID = (UInt32)fCurId; n = 1; }
             fNDT = addKmsRefreshModes(n);
         }
-        return (listBootMode() ? 1 : 0) + fNDT; }
+        unsigned shown = 0;
+        for (unsigned i = 0; i < fNDT; i++) if (!dtHidden(fDT[i])) shown++;
+        return (listBootMode() ? 1 : 0) + shown; }
     IOReturn getDisplayModes(IODisplayModeID *allDisplayModes) override {
         unsigned k = 0;
         if (fProxy) { allDisplayModes[0] = kModeId; return kIOReturnSuccess; }
         if (listBootMode()) allDisplayModes[k++] = kModeId;
-        for (unsigned i = 0; i < fNDT; i++) allDisplayModes[k++] = (IODisplayModeID)fDT[i].detailedTimingModeID;
+        for (unsigned i = 0; i < fNDT; i++) if (!dtHidden(fDT[i])) allDisplayModes[k++] = (IODisplayModeID)fDT[i].detailedTimingModeID;
         return kIOReturnSuccess; }
+    // With nvfbhz set, rates below the start rate on the start raster are not listed: macOS restores a saved slower
+    // mode during login and switches back, with a display fade each time.
+    bool dtHidden(const IODetailedTimingInformationV2 &d) const {
+        uint32_t want = 0;
+        if (!PE_parse_boot_argn("nvfbhz", &want, sizeof want) || want < 24) return false;
+        const UInt64 tot = (UInt64)(d.horizontalActive + d.horizontalBlanking) * (d.verticalActive + d.verticalBlanking);
+        const unsigned hz = tot ? (unsigned)((d.pixelClock + tot / 2) / tot) : 0;
+        return !d.horizontalScaled && !d.verticalScaled && !d.scalerFlags && d.horizontalActive == fBootW
+            && d.verticalActive == fBootH && hz < (fBootMode.timings.refreshRate + 500) / 1000; }
     bool listBootMode() const {
         if (fBootInDT) return false;
         if (!fTransform || !fBootW) return true;
